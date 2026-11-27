@@ -34,7 +34,7 @@ function loadModels(){fetch("/api/models").then(r=>r.json()).then(d=>{modelList=
 $("models").onclick=e=>{const c=e.target.closest("[data-m]");if(c){curModel=c.dataset.m;renderModels(modelList)}};
 loadModels();
 /* ---- tabs ---- */
-document.querySelectorAll(".tab").forEach(b=>b.onclick=()=>{document.querySelectorAll(".tab").forEach(x=>x.classList.toggle("on",x===b));
+document.querySelectorAll(".tab[data-tab]").forEach(b=>b.onclick=()=>{document.querySelectorAll(".tab[data-tab]").forEach(x=>x.classList.toggle("on",x===b));
  $("tab-chat").hidden=b.dataset.tab!=="chat";$("tab-compare").hidden=b.dataset.tab!=="compare";if(b.dataset.tab==="compare")loadCompare();else loadModels()});
 /* ---- comparison tab ---- */
 const pct=x=>x==null?"–":Math.round(x*100)+"%";
@@ -42,44 +42,58 @@ const sec=x=>x==null?"–":x.toFixed(1)+" s";
 const num=x=>x==null?"–":Math.round(x).toLocaleString();
 const dec1=x=>x==null?"–":x.toFixed(1);
 const has=(m,k)=>m[k]!==undefined&&m[k]!==null;
+const metric=k=>e=>has(e.metrics,k)?e.metrics[k]:null;
 const overall=m=>{const v=["fact_accuracy","faithfulness","citation_rate","abstain_rate"].filter(k=>has(m,k)).map(k=>m[k]);return v.reduce((a,b)=>a+b,0)/v.length};
+const mname=e=>esc(e.label.replace(" (local)",""));
+/* rows: [key, name, format, direction (1 higher is better, -1 lower is better, 0 neither), explanation] */
 const SECTIONS=[
- {t:"Answer quality",cols:[["fact_accuracy","Fact accuracy",pct,1],["exact_rate","Fully correct",pct,1],["faithfulness","Faithfulness",pct,1],["relevancy","Answer relevancy",pct,1],["citation_rate","Cites source",pct,1]]},
- {t:"Safety & honesty",cols:[["abstain_rate","Admits “not in handbook”",pct,1],["hallucination_rate","Hallucination on trick questions",pct,-1],["bad_number_rate","Answers with invented numbers",pct,-1]]},
- {t:"Efficiency & token usage",cols:[["avg_latency_s","Avg time",sec,-1],["tokens_per_sec","Speed (tokens/s)",dec1,1],["avg_prompt_tokens","Prompt tokens / answer",num,-1],["avg_completion_tokens","Output tokens / answer",num,0],["avg_total_tokens","Total tokens / answer",num,-1],["avg_answer_words","Answer length (words)",num,0]]}];
-function bars(title,list,key,fmt,gold){const v=list.filter(e=>has(e.metrics,key));if(!v.length)return"";const mx=Math.max(...v.map(e=>e.metrics[key]),1e-9);
- return `<div class="chart"><h3>${title}</h3>${v.map(e=>`<div class="row"><span>${esc(e.label)}</span><div class="track"><div class="fill ${gold?"gold":""}" style="width:${Math.max(3,e.metrics[key]/mx*100)}%"></div></div><span>${fmt(e.metrics[key])}</span></div>`).join("")}</div>`}
+ {t:"Answer quality",rows:[
+  ["fact_accuracy","Fact accuracy",pct,1,"Expected numbers, names and dates found in the answer"],
+  ["exact_rate","Fully correct",pct,1,"Answers containing every expected fact"],
+  ["faithfulness","Faithfulness",pct,1,"Statements backed by the retrieved handbook text"],
+  ["relevancy","Answer relevancy",pct,1,"How close the answer is in meaning to the question"],
+  ["citation_rate","Cites source",pct,1,"Answers with a [n] reference to a handbook passage"]]},
+ {t:"Safety & honesty",rows:[
+  ["abstain_rate","Admits “not in handbook”",pct,1,"Trick questions correctly declined"],
+  ["hallucination_rate","Hallucination",pct,-1,"Trick questions answered anyway"],
+  ["bad_number_rate","Invented numbers",pct,-1,"Answers with a number that is not in the retrieved text"]]},
+ {t:"Speed & token usage",rows:[
+  ["avg_latency_s","Average time",sec,-1,"Per answer"],
+  ["tokens_per_sec","Tokens per second",dec1,1,"Generation speed"],
+  ["avg_prompt_tokens","Prompt tokens",num,-1,"Question and handbook excerpts, per answer"],
+  ["avg_completion_tokens","Output tokens",num,0,"Generated text, per answer"],
+  ["avg_total_tokens","Total tokens",num,-1,"Per answer"],
+  ["avg_answer_words","Answer length",num,0,"Words per answer"]]}];
+const BADGES=[["fact_accuracy","Most accurate",1],["faithfulness","Most faithful",1],["abstain_rate","Most honest",1],["avg_latency_s","Fastest",-1],["avg_total_tokens","Fewest tokens",-1]];
+/* ids of every model holding the best value (ties included); empty when there is nothing to tell apart */
+function leaders(L,get,dir){const v=L.map(e=>[e.id,get(e)]).filter(x=>x[1]!=null);if(!dir||v.length<2)return new Set();
+ const top=(dir>0?Math.max:Math.min)(...v.map(x=>x[1])),ids=v.filter(x=>x[1]===top).map(x=>x[0]);return new Set(ids.length<v.length?ids:[])}
+function cards(L){const top=leaders(L,e=>overall(e.metrics),1),won=BADGES.map(([k,t,d])=>[t,leaders(L,metric(k),d)]);
+ return `<div class="cards">${L.map(e=>`<div class="card ${top.has(e.id)?"top":""}"><h3>${mname(e)}</h3><div class="note">${esc(e.params||"")} params · ${e.size_mb?e.size_mb+" MB":"cloud"}</div><div class="score">${pct(overall(e.metrics))}<small>overall</small></div><div class="badges">${top.has(e.id)?'<span class="badge main">Best overall</span>':""}${won.filter(w=>w[1].has(e.id)).map(w=>`<span class="badge">${w[0]}</span>`).join("")}</div></div>`).join("")}</div>`}
+function scoreTable(L){
+ const row=([k,name,fmt,dir,help])=>{const best=leaders(L,metric(k),dir),max=fmt===pct?1:Math.max(...L.map(e=>metric(k)(e)||0),1e-9);
+  return `<tr><td><b>${name}</b>${dir?` <span class="dir" title="${dir>0?"Higher":"Lower"} is better">${dir>0?"↑":"↓"}</span>`:""}<span class="mdesc">${help}</span></td>${L.map(e=>{const v=metric(k)(e);return `<td class="${best.has(e.id)?"best":""}"><span class="val">${fmt(v)}</span><div class="meter"><i style="width:${(v||0)/max*100}%"></i></div></td>`}).join("")}</tr>`};
+ return `<div class="tblwrap"><table><thead><tr><th>Metric</th>${L.map(e=>`<th>${mname(e)}</th>`).join("")}</tr></thead>${SECTIONS.map(s=>`<tbody><tr class="grp"><th colspan="${L.length+1}">${s.t}</th></tr>${s.rows.map(row).join("")}</tbody>`).join("")}</table></div>
+ <p class="note">★ best in row (ties share it) · ↑ higher is better · ↓ lower is better</p>`}
+function answers(L){const maps=L.map(e=>new Map(e.details.map(x=>[x.q,x]))),qs=[...new Set(L.flatMap(e=>e.details.map(x=>x.q)))];
+ const mark=x=>x?(x.ok?'<span class="ok">✔</span>':'<span class="bad">✘</span>'):"–";
+ const col=(e,x)=>`<div class="acol"><h4>${mark(x)} ${mname(e)}</h4>${x?`<div class="atext">${md(x.answer||"(no answer / error)")}</div><div class="note">${x.latency_s}s${x.prompt_tokens?" · "+x.prompt_tokens+" in / "+x.completion_tokens+" out tokens":""}${x.faithfulness!=null?" · faithfulness "+pct(x.faithfulness):""}${x.bad_number?" · ⚠ number not in context":""}</div>`:'<div class="note">Not run on this question.</div>'}</div>`;
+ return `<div class="tally">${L.map(e=>`<span><b>${mname(e)}</b> ${e.details.filter(x=>x.ok).length}/${e.details.length} correct</span>`).join("")}</div>
+ <label class="only"><input type="checkbox" id="onlyMiss"> Show only questions where a model got it wrong</label>
+ ${qs.map((q,i)=>{const R=maps.map(m=>m.get(q)),miss=R.some(x=>x&&!x.ok),trick=R.some(x=>x&&x.kind==="unanswerable");
+  return `<details class="qa ${miss?"miss":""}"><summary><b>${i+1}. ${esc(q)}</b>${trick?' <span class="trick">trick question</span>':""}<span class="marks">${L.map((e,j)=>`<span>${mark(R[j])} ${mname(e)}</span>`).join("")}</span></summary><div class="ans">${L.map((e,j)=>col(e,R[j])).join("")}</div></details>`}).join("")}`}
+let cmpView="scores";
+function showView(){document.querySelectorAll(".seg").forEach(b=>b.classList.toggle("on",b.dataset.view===cmpView));document.querySelectorAll(".view").forEach(v=>v.hidden=v.dataset.view!==cmpView)}
+$("cmp").onclick=e=>{const b=e.target.closest(".seg");if(b){cmpView=b.dataset.view;showView()}};
+$("cmp").onchange=e=>{if(e.target.id==="onlyMiss")e.target.closest(".view").classList.toggle("onlymiss",e.target.checked)};
 function loadCompare(){fetch("/api/compare").then(r=>r.json()).then(d=>{const L=d.models||[],box=$("cmp");
  if(!L.length){box.innerHTML='<h2>Model Comparison</h2><p class="sub">No results yet. Run <code>python -m eval.compare_models</code> in the project folder, then reopen this tab.</p>';return}
- const vals=k=>L.filter(e=>has(e.metrics,k));
- const best=(k,hi=true)=>{const v=vals(k);return v.length?v.reduce((a,b)=>(hi?b.metrics[k]>a.metrics[k]:b.metrics[k]<a.metrics[k])?b:a):null};
- const bo=L.reduce((a,b)=>overall(b.metrics)>overall(a.metrics)?b:a);
- const win=(t,e,v)=>e?`<div class="win"><small>${t}</small><b>${esc(e.label)}</b><span>${v}</span></div>`:"";
- const star=(e,k,dir)=>dir!==0&&L.length>1&&has(e.metrics,k)&&best(k,dir>0)&&best(k,dir>0).id===e.id&&vals(k).some(o=>o.metrics[k]!==e.metrics[k])?"best":"";
- const ba=best("fact_accuracy"),bf=best("faithfulness"),bh=best("abstain_rate"),bs=best("avg_latency_s",false),bt=best("avg_total_tokens",false);
- const first=L[0],tbl=s=>`<h3 class="sech">${s.t}</h3><table><tr><th>Model</th>${s.cols.map(c=>`<th>${c[1]}</th>`).join("")}</tr>${L.map(e=>`<tr><td><b>${esc(e.label)}</b></td>${s.cols.map(c=>`<td class="${star(e,c[0],c[3])}">${c[2](has(e.metrics,c[0])?e.metrics[c[0]]:null)}</td>`).join("")}</tr>`).join("")}</table>`;
- const rc=vals("context_recall")[0];
+ const first=L[0],ran=L.map(e=>e.ran_at).sort().pop(),rc=L.find(e=>has(e.metrics,"context_recall"));
  box.innerHTML=`<h2>Model Comparison</h2>
- <p class="sub">Same ${first.n_answerable} handbook questions + ${first.n_unanswerable} trick questions (answer not in the handbook), given to every model with identical retrieved context and prompt (${esc(first.prompt_version)}). Local models are 4-bit quantised and run on this PC's CPU. Last run: ${esc(first.ran_at)}.</p>
- <div class="wins">${win("Best overall",bo,pct(overall(bo.metrics)))}${win("Most accurate",ba,pct(ba&&ba.metrics.fact_accuracy))}${bf?win("Most faithful",bf,pct(bf.metrics.faithfulness)):""}${win("Most honest",bh,pct(bh&&bh.metrics.abstain_rate))}${win("Fastest",bs,sec(bs&&bs.metrics.avg_latency_s))}${bt?win("Fewest tokens",bt,num(bt.metrics.avg_total_tokens)+" / answer"):""}</div>
- <table><tr><th>Model</th><th>Size</th><th>Parameters</th><th>Overall</th></tr>${L.slice().sort((a,b)=>overall(b.metrics)-overall(a.metrics)).map(e=>`<tr><td><b>${esc(e.label)}</b></td><td>${e.size_mb?e.size_mb+" MB":"cloud"}</td><td>${esc(e.params||"")}</td><td class="${bo.id===e.id&&L.length>1?"best":""}">${pct(overall(e.metrics))}</td></tr>`).join("")}</table>
- ${SECTIONS.map(tbl).join("")}
- ${rc?`<p class="sub"><b>Retrieval (identical for every model):</b> context recall ${pct(rc.metrics.context_recall)}, context precision ${pct(rc.metrics.context_precision)}. High recall means the handbook passages given to the model contained the answer, so any mistakes come from the model, not the search.</p>`:""}
- ${bars("Faithfulness: answer is supported by the handbook text (higher is better)",L,"faithfulness",pct)}
- ${bars("Fact accuracy",L,"fact_accuracy",pct)}
- ${bars("Hallucination on trick questions (lower is better)",L,"hallucination_rate",pct,true)}
- ${bars("Answers with invented numbers (lower is better)",L,"bad_number_rate",pct,true)}
- ${bars("Total tokens per answer (lower is cheaper)",L,"avg_total_tokens",num,true)}
- ${bars("Generation speed in tokens per second (higher is better)",L,"tokens_per_sec",dec1)}
- ${bars("Average response time (lower is better)",L,"avg_latency_s",sec,true)}
- <details class="det"><summary>What do these metrics mean?</summary><div class="q">
- <b>Overall</b> = average of fact accuracy, faithfulness, citation rate and honesty.
- <b>Fact accuracy</b>: share of the expected facts (numbers, names, dates) that appear in the answer.
- <b>Faithfulness</b>: share of the answer's statements that are backed by the retrieved handbook text (semantic match).
- <b>Answer relevancy</b>: how close the answer is in meaning to the question.
- <b>Cites source</b>: answer includes a [n] reference to a handbook passage.
- <b>Admits “not in handbook”</b>: on trick questions the model correctly says it cannot find the answer; <b>Hallucination</b> is the opposite (it answered anyway).
- <b>Invented numbers</b>: the answer contains a number that does not appear in the retrieved text.
- <b>Context recall / precision</b>: how many needed facts the retrieved passages contain, and how many passages were useful.
- <b>Tokens</b>: prompt = question + handbook excerpts fed to the model, output = the generated answer. Local models cost nothing per token but more tokens means slower answers.</div></details>
- ${L.map(e=>`<details class="det"><summary>${esc(e.label)}: every answer (${e.details.filter(x=>x.ok).length}/${e.details.length} correct)</summary>${e.details.map(x=>`<div class="q"><span class="${x.ok?"ok":"bad"}">${x.ok?"✔":"✘"}</span> <b>${esc(x.q)}</b>${x.kind==="unanswerable"?" <i>(trick question)</i>":""}<br>${md(x.answer||"(no answer / error)")}<br><span class="note">${x.latency_s}s${x.prompt_tokens?" · "+x.prompt_tokens+" in / "+x.completion_tokens+" out tokens":""}${x.faithfulness!=null?" · faithfulness "+pct(x.faithfulness):""}${x.bad_number?" · ⚠ number not in context":""}</span></div>`).join("")}</details>`).join("")}`}).catch(()=>{$("cmp").innerHTML='<p class="sub">Could not load results.</p>'})}
+ <p class="sub">${first.n_answerable} handbook questions + ${first.n_unanswerable} trick questions (answer not in the handbook). Every model gets the same retrieved passages and prompt (${esc(first.prompt_version)}). Local models are 4-bit quantised and run on this PC's CPU. Last run: ${esc(ran)}.</p>
+ <div class="segs"><button class="seg" data-view="scores">Scores</button><button class="seg" data-view="answers">Answers</button></div>
+ <div class="view" data-view="scores">${cards(L)}
+ <p class="note"><b>Overall</b> is the average of fact accuracy, faithfulness, citation rate and admitting “not in handbook”.</p>
+ ${scoreTable(L)}
+ ${rc?`<p class="note"><b>Retrieval (identical for every model):</b> context recall ${pct(rc.metrics.context_recall)} (expected facts present in the retrieved passages), context precision ${pct(rc.metrics.context_precision)} (passages that were useful). High recall means mistakes come from the model, not the search.</p>`:""}</div>
+ <div class="view" data-view="answers">${answers(L)}</div>`;showView()}).catch(()=>{$("cmp").innerHTML='<p class="sub">Could not load results.</p>'})}

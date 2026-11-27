@@ -1,7 +1,7 @@
 """FastAPI app. Run: uvicorn src.server:app --port 8000"""
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from . import config as C, rag, observability as obs, llm
 
@@ -69,6 +69,25 @@ def compare():
 @app.get("/api/metrics")
 def metrics():
     return obs.stats()
+
+
+@app.get("/api/monitoring/drift")
+def drift(window: int = 100):
+    """Evidently drift summary (reference = older traffic, current = latest `window` requests)."""
+    from . import monitoring
+    return monitoring.build_report(window)
+
+
+@app.get("/monitoring/report")
+def drift_report(refresh: bool = False):
+    """Full interactive Evidently HTML report (drift + data summary)."""
+    from . import monitoring
+    p = monitoring.OUT / "report.html"
+    if refresh or not p.exists():
+        res = monitoring.build_report()
+        if res.get("status") != "ok":
+            return JSONResponse(res, status_code=409)
+    return FileResponse(p)
 
 
 @app.get("/")

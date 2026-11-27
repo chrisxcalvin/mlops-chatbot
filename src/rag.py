@@ -1,5 +1,5 @@
 """RAG orchestration: guardrails -> retrieval -> grounding check -> generation -> telemetry."""
-import time
+import re, time
 from . import config as C, guardrails, llm, observability as obs
 from .retriever import Retriever
 
@@ -16,11 +16,17 @@ def retriever():
     return _ret
 
 
-def _search_query(q: str, history) -> str:
-    """Short follow-ups ('and for PG?', 'what about the fine?') borrow context from the previous user turn."""
+def _standalone(q: str, history) -> str:
+    """Resolve short/elliptical follow-ups ('on what date', 'and for PG?') into a standalone question
+    by attaching the previous user question, so retrieval AND the (small) model both see the full intent."""
     prev = [h["content"] for h in (history or []) if h.get("role") == "user"]
-    if prev and len(q.split()) <= 7:
-        return f"{prev[-1]} {q}"
+    if not prev:
+        return q
+    last = prev[-1]
+    short = len(q.split()) <= 8
+    linked = re.match(r"(?i)(and|also|what about|how about|then|so|it|that|this|those|they)\b", q.strip())
+    if short or (linked and len(q.split()) <= 12):
+        return f"{last.strip().rstrip('?')} - {q.strip()}"
     return q
 
 
@@ -31,14 +37,17 @@ def answer(question: str, history=None, model=None) -> dict:
         iid = obs.log_interaction({"q": question[:200], "answered": False, "model": "guardrail", "latency_ms": 1,
                                    "retrieval_ms": 0, "top_score": 0.0, "pii": False})
         return {"id": iid, "answer": reply, "sources": [], "model": "guardrail", "latency_ms": 1}
+    sq = _standalone(q, history)
     t1 = time.time()
-    chunks, best = retriever().search(_search_query(q, history))
+    chunks, best = retriever().search(sq)
     ret_ms = (time.time() - t1) * 1000
     answered, used, usage = False, "none", {}
     if best < C.MIN_SCORE or not chunks:
         text = NOT_FOUND
     else:
-        text, used, usage = llm.generate(q, chunks, history, model)
+        text, used, usage = llm.generate(sq, chunks, history, model)
+        if text and re.match(r"(?i)\s*(sorry,?\s*)?i (could not|couldn't|can't|cannot) find", text):
+            text = ""  # model declined: treat as unanswered so no misleading sources are shown
         answered = bool(text)
         text = text or NOT_FOUND
     sources = [{"n": i, "section": c["section"], "page": c["page"], "score": c["score"],
@@ -47,5 +56,7 @@ def answer(question: str, history=None, model=None) -> dict:
     lat = (time.time() - t0) * 1000
     iid = obs.log_interaction({"q": q[:300], "answered": answered, "model": used, "latency_ms": round(lat),
                                "retrieval_ms": round(ret_ms), "top_score": round(best, 3), "pii": pii,
-                               "tokens": usage.get("tokens", 0), "pages": [s["page"] for s in sources]})
+                               "tokens": usage.get("tokens", 0), "pages": [s["page"] for s in sources],
+                               "q_words": len(q.split()), "answer_words": len(text.split()),
+                               "n_sources": len(sources), "followup": sq != q})
     return {"id": iid, "answer": text, "sources": sources, "model": used, "latency_ms": round(lat)}

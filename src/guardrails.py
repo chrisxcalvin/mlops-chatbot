@@ -7,6 +7,10 @@ PII = re.compile(r"\b\d{10}\b|\b[\w.+-]+@[\w-]+\.[\w.]+\b|\b\d{4}\s?\d{4}\s?\d{4
 SMALLTALK = {
     r"^(hi|hello|hey|good (morning|afternoon|evening))\b": "Hello! 👋 I'm the CHRIST Student Helpdesk assistant. Ask me about attendance, exams, fees, hostels, the library, programmes and more — all from the Student Handbook 2026-27.",
     r"^(thanks|thank you|thx)\b": "You're welcome! Let me know if there's anything else I can help with.",
+    r"^(ok+(ay)?|k|fine|cool|nice|great|got it|alright|sure|yes|yeah|yep|no+|nope|nah|nono|hmm+|lol|haha+|wow|oh)\W*$":
+        "👍 Alright! Ask me anything from the Student Handbook 2026-27 — exams, attendance, library, fees, hostels, calendar and more.",
+    r"^(say|type|write|repeat|just say)\s+\w+\W*$":
+        "I can only answer questions from the CHRIST Student Handbook 2026-27 — try asking about attendance, exams, the library, fees or the academic calendar.",
     r"^(bye|goodbye)\b": "Goodbye! Best wishes for your studies at CHRIST.",
 }
 
